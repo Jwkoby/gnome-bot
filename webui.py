@@ -1,8 +1,7 @@
-from flask import Flask, render_template_string, request, jsonify, redirect, url_for
+from flask import Flask, render_template_string, request, jsonify, redirect
 import json
 import os
-import subprocess
-import sys
+import asyncio
 import threading
 
 app = Flask(__name__)
@@ -48,18 +47,8 @@ HTML = """
       min-height: 100vh;
       padding: 30px 20px;
     }
-    h1 {
-      text-align: center;
-      font-size: 2rem;
-      margin-bottom: 8px;
-      color: #7289da;
-    }
-    .subtitle {
-      text-align: center;
-      color: #888;
-      margin-bottom: 30px;
-      font-size: 0.9rem;
-    }
+    h1 { text-align: center; font-size: 2rem; margin-bottom: 8px; color: #7289da; }
+    .subtitle { text-align: center; color: #888; margin-bottom: 30px; font-size: 0.9rem; }
     .card {
       background: #16213e;
       border-radius: 12px;
@@ -68,19 +57,8 @@ HTML = """
       max-width: 600px;
       border: 1px solid #2a2a4a;
     }
-    .card h2 {
-      font-size: 1rem;
-      color: #7289da;
-      margin-bottom: 16px;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-    }
-    label {
-      display: block;
-      font-size: 0.85rem;
-      color: #aaa;
-      margin-bottom: 6px;
-    }
+    .card h2 { font-size: 1rem; color: #7289da; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 1px; }
+    label { display: block; font-size: 0.85rem; color: #aaa; margin-bottom: 6px; }
     input[type=text], input[type=number], input[type=password] {
       width: 100%;
       background: #0f0f23;
@@ -108,33 +86,27 @@ HTML = """
       width: 100%;
     }
     button:hover { background: #5b6eae; }
-    button.danger { background: #e74c3c; }
-    button.danger:hover { background: #c0392b; }
+    button.danger  { background: #e74c3c; }
+    button.danger:hover  { background: #c0392b; }
     button.success { background: #27ae60; }
     button.success:hover { background: #1e8449; }
-    .toggle-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 16px;
-    }
+    button.warning { background: #e67e22; }
+    button.warning:hover { background: #ca6f1e; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
     .toggle-label { font-size: 0.95rem; }
-    .toggle {
-      position: relative; width: 48px; height: 26px;
-    }
+    .toggle { position: relative; width: 48px; height: 26px; }
     .toggle input { opacity: 0; width: 0; height: 0; }
     .slider {
       position: absolute; cursor: pointer;
       top: 0; left: 0; right: 0; bottom: 0;
-      background: #3a3a5a; border-radius: 26px;
-      transition: 0.3s;
+      background: #3a3a5a; border-radius: 26px; transition: 0.3s;
     }
     .slider:before {
       content: ""; position: absolute;
       height: 20px; width: 20px;
       left: 3px; bottom: 3px;
-      background: white; border-radius: 50%;
-      transition: 0.3s;
+      background: white; border-radius: 50%; transition: 0.3s;
     }
     input:checked + .slider { background: #27ae60; }
     input:checked + .slider:before { transform: translateX(22px); }
@@ -157,12 +129,7 @@ HTML = """
       max-height: 150px;
       overflow-y: auto;
     }
-    .sound-item {
-      padding: 6px 10px;
-      border-radius: 6px;
-      font-size: 0.85rem;
-      color: #ccc;
-    }
+    .sound-item { padding: 6px 10px; border-radius: 6px; font-size: 0.85rem; color: #ccc; }
     .sound-item:nth-child(odd) { background: #16213e; }
     .flash {
       text-align: center;
@@ -175,6 +142,15 @@ HTML = """
       font-size: 0.9rem;
       display: {% if flash %}block{% else %}none{% endif %};
     }
+    .test-result {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .test-result.ok  { background: #1e4d2b; color: #2ecc71; border: 1px solid #27ae60; }
+    .test-result.err { background: #4d1e1e; color: #e74c3c; border: 1px solid #c0392b; }
   </style>
 </head>
 <body>
@@ -250,23 +226,61 @@ HTML = """
     </div>
   </form>
 
+  <!-- Test -->
+  <div class="card" style="margin-top:20px;">
+    <h2>🧪 Test</h2>
+    <p style="font-size:0.85rem;color:#aaa;margin-bottom:14px;">
+      Bot joint sofort den konfigurierten Kanal und spielt einen zufälligen Sound ab – zum Testen ob alles funktioniert.
+    </p>
+    <button class="warning" type="button" id="testBtn" onclick="triggerTest()">▶ Jetzt testen</button>
+    <div class="test-result" id="testResult"></div>
+  </div>
+
   <script>
-    // Countdown aktualisieren
+    // Countdown
     let el = document.getElementById('countdown');
     if (el) {
       let secs = parseInt(el.textContent);
       setInterval(() => {
-        if (secs > 0) { secs--; }
+        if (secs > 0) secs--;
         let m = Math.floor(secs / 60), s = secs % 60;
-        el.textContent = m + 'm ' + s + 's';
+        el.textContent = m + 'm ' + (s < 10 ? '0' : '') + s + 's';
       }, 1000);
+    }
+
+    // Test-Button
+    async function triggerTest() {
+      const btn = document.getElementById('testBtn');
+      const res = document.getElementById('testResult');
+      btn.disabled = true;
+      btn.textContent = '⏳ Verbinde...';
+      res.style.display = 'none';
+
+      try {
+        const r = await fetch('/api/test', { method: 'POST' });
+        const data = await r.json();
+        res.style.display = 'block';
+        if (data.ok) {
+          res.className = 'test-result ok';
+          res.textContent = '✅ ' + data.message;
+        } else {
+          res.className = 'test-result err';
+          res.textContent = '❌ ' + data.message;
+        }
+      } catch(e) {
+        res.style.display = 'block';
+        res.className = 'test-result err';
+        res.textContent = '❌ Verbindungsfehler zur Web-UI';
+      }
+
+      btn.disabled = false;
+      btn.textContent = '▶ Jetzt testen';
     }
   </script>
 </body>
 </html>
 """
 
-# Import bot status lazily
 def get_next_join():
     try:
         import bot as botmodule
@@ -297,11 +311,8 @@ def save():
     cfg["max_interval"] = int(request.form.get("max_interval", 120) or 120)
     cfg["sounds_folder"] = request.form.get("sounds_folder", "sounds").strip()
     cfg["enabled"] = "enabled" in request.form
-
-    # min <= max sicherstellen
     if cfg["min_interval"] > cfg["max_interval"]:
         cfg["min_interval"], cfg["max_interval"] = cfg["max_interval"], cfg["min_interval"]
-
     save_config(cfg)
     return redirect("/?saved=1")
 
@@ -313,6 +324,55 @@ def api_status():
         "next_join_in": get_next_join(),
         "sound_count": len(get_sound_files())
     })
+
+@app.route("/api/test", methods=["POST"])
+def api_test():
+    """Löst sofortigen Jumpscare aus (für Testzwecke)."""
+    try:
+        import bot as botmodule
+        import discord
+
+        bot = botmodule.bot
+        cfg = load_config()
+        channel_id = int(cfg.get("voice_channel_id", 0))
+
+        if channel_id == 0:
+            return jsonify({"ok": False, "message": "Kein Voice Channel konfiguriert."})
+
+        sound_file = botmodule.get_random_sound()
+        if sound_file is None:
+            return jsonify({"ok": False, "message": "Keine Sound-Dateien gefunden."})
+
+        async def do_test():
+            channel = bot.get_channel(channel_id)
+            if channel is None:
+                return False, "Channel nicht gefunden – ist der Bot online und der Token korrekt?"
+            if not isinstance(channel, discord.VoiceChannel):
+                return False, "Die angegebene ID ist kein Voice Channel."
+            if len(channel.members) == 0:
+                return False, "Niemand ist im Voice Channel – bitte erst selbst beitreten!"
+            try:
+                vc = await channel.connect()
+                source = discord.FFmpegPCMAudio(sound_file)
+                vc.play(source)
+                while vc.is_playing():
+                    await asyncio.sleep(0.5)
+                await vc.disconnect()
+                return True, f"Sound '{os.path.basename(sound_file)}' erfolgreich abgespielt!"
+            except Exception as e:
+                try:
+                    if vc and vc.is_connected():
+                        await vc.disconnect()
+                except:
+                    pass
+                return False, f"Fehler: {str(e)}"
+
+        future = asyncio.run_coroutine_threadsafe(do_test(), bot.loop)
+        ok, message = future.result(timeout=30)
+        return jsonify({"ok": ok, "message": message})
+
+    except Exception as e:
+        return jsonify({"ok": False, "message": f"Interner Fehler: {str(e)}"})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=False)
