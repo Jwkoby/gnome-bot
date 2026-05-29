@@ -23,7 +23,7 @@ CT_IP="dhcp"                     # oder z.B. "192.168.1.50/24"
 CT_GW=""                         # Gateway, nur wenn CT_IP nicht dhcp
 TEMPLATE_STORAGE="local"
 ROOTFS_STORAGE="local-lvm"
-GITHUB_RAW="https://raw.githubusercontent.com/DEIN-USER/DEIN-REPO/main"
+GITHUB_RAW="https://raw.githubusercontent.com/Jwkoby/gnome-bot/main"
 
 # =============================================================================
 
@@ -58,24 +58,30 @@ find_ct_id() {
 }
 
 # =============================================================================
-# Ubuntu 22.04 Template herunterladen (falls nicht vorhanden)
+# Debian Template suchen (auf Proxmox vorinstalliert)
 # =============================================================================
 download_template() {
-  step "Prüfe Ubuntu 22.04 Template..."
-  TEMPLATE=$(pveam list ${TEMPLATE_STORAGE} 2>/dev/null | grep "ubuntu-22.04-standard" | awk '{print $1}' | head -1)
+  step "Suche Debian Template..."
+
+  # Zuerst nach Debian 12 suchen, dann 11 als Fallback
+  TEMPLATE=$(pveam list ${TEMPLATE_STORAGE} 2>/dev/null | grep "debian-12-standard" | awk '{print $1}' | head -1)
 
   if [ -z "$TEMPLATE" ]; then
-    info "Template nicht gefunden, wird heruntergeladen..."
-    pveam update
-    TEMPLATE_NAME=$(pveam available --section system | grep "ubuntu-22.04-standard" | awk '{print $2}' | head -1)
+    TEMPLATE=$(pveam list ${TEMPLATE_STORAGE} 2>/dev/null | grep "debian-11-standard" | awk '{print $1}' | head -1)
+  fi
+
+  if [ -z "$TEMPLATE" ]; then
+    info "Kein Debian Template lokal gefunden, lade Debian 12 herunter..."
+    pveam update 2>/dev/null || true
+    TEMPLATE_NAME=$(pveam available --section system 2>/dev/null | grep "debian-12-standard" | awk '{print $2}' | head -1)
     if [ -z "$TEMPLATE_NAME" ]; then
-      error "Ubuntu 22.04 Template nicht in der Proxmox-Datenbank gefunden."
+      error "Kein Debian Template verfuegbar. Bitte manuell unter Proxmox > local > CT Templates herunterladen."
     fi
     pveam download ${TEMPLATE_STORAGE} ${TEMPLATE_NAME}
     TEMPLATE="${TEMPLATE_STORAGE}:vztmpl/${TEMPLATE_NAME}"
-    success "Template heruntergeladen."
+    success "Debian Template heruntergeladen."
   else
-    success "Template vorhanden: ${TEMPLATE}"
+    success "Debian Template gefunden: ${TEMPLATE}"
   fi
 }
 
